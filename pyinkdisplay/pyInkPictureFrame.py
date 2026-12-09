@@ -44,7 +44,7 @@ from .pyMqttDiscovery import (
     publishHaTelemetryDiscovery,
 )
 from .pyNotifications import notifyIfConfigured
-from .pySugarAlarm import PiSugarAlarm, PiSugarConnectionError
+from .pySugarAlarm import PiSugarAlarm, PiSugarConnectionError, waitForClockSync
 from .pyUpdater import (
     applyUpdate,
     checkAndApplyUpdate,
@@ -59,6 +59,36 @@ from .pyUtils import fetchFallbackImage, fetchImageFromUrl
 # Global variables for signal handler access
 displayManager = None
 alarmManager = None
+
+
+# Longest we will hold a battery-powered boot waiting for NTP before falling
+# back to the PiSugar RTC. Typical Wi-Fi + NTP on a Pi Zero takes 10-20 s.
+CLOCK_SYNC_TIMEOUT_SECONDS = 60
+
+
+def resolveNow(alarmManager, timeout=CLOCK_SYNC_TIMEOUT_SECONDS):
+    """Return the current local time, without trusting a stale boot clock.
+
+    Waits for NTP; if it never arrives, reads the PiSugar RTC; as a last resort
+    uses the system clock and logs that it is unverified.
+    """
+    if waitForClockSync(timeout):
+        return datetime.now()
+    logging.warning(
+        "System clock not NTP-synchronised after %ds. Using the PiSugar RTC for "
+        "the quiet-hours decision.",
+        timeout,
+    )
+    try:
+        return alarmManager.getRtcNow()
+    except Exception as e:
+        logging.error(
+            "Could not read the PiSugar RTC (%s). Using the unverified system "
+            "clock (%s).",
+            e,
+            datetime.now().isoformat(),
+        )
+        return datetime.now()
 
 
 def isInQuietHours(now, quietConfig):
@@ -563,8 +593,9 @@ def pyInkPictureFrame():
                     merged["noShutdown"],
                 )
         else:
-            # Battery mode: check quiet hours before displaying
-            now = datetime.now()
+            # Battery mode: check quiet hours before displaying. The boot clock
+            # is stale until NTP syncs, so resolve the real time first.
+            now = resolveNow(alarmManager)
             if isInQuietHours(now, quietConfig):
                 sleep_seconds = secondsUntilQuietEnd(now, quietConfig)
                 wake_time = now + timedelta(seconds=sleep_seconds)

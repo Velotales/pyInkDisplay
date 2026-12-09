@@ -249,3 +249,77 @@ def test_sync_rtc_writes_when_clock_is_ntp_synced(
 
     mock_pisugar_instance.rtc_pi2rtc.assert_called_once()
     assert result == synced_rtc_time
+
+
+# --- waitForClockSync / getRtcNow ---
+
+
+def test_waitForClockSync_returns_true_immediately_when_synced():
+    from pyinkdisplay.pySugarAlarm import waitForClockSync
+
+    with (
+        patch("pyinkdisplay.pySugarAlarm._isSystemClockSynced", return_value=True),
+        patch("pyinkdisplay.pySugarAlarm.time.sleep") as mock_sleep,
+    ):
+        assert waitForClockSync(timeout=60, poll=2) is True
+    mock_sleep.assert_not_called()
+
+
+def test_waitForClockSync_polls_until_synced():
+    from pyinkdisplay.pySugarAlarm import waitForClockSync
+
+    with (
+        patch(
+            "pyinkdisplay.pySugarAlarm._isSystemClockSynced",
+            side_effect=[False, False, True],
+        ),
+        patch("pyinkdisplay.pySugarAlarm.time.sleep") as mock_sleep,
+        patch("pyinkdisplay.pySugarAlarm.time.monotonic", return_value=0.0),
+    ):
+        assert waitForClockSync(timeout=60, poll=2) is True
+    assert mock_sleep.call_count == 2
+
+
+def test_waitForClockSync_gives_up_after_timeout():
+    from pyinkdisplay.pySugarAlarm import waitForClockSync
+
+    clock = {"t": 0.0}
+
+    def fake_sleep(seconds):
+        clock["t"] += seconds
+
+    with (
+        patch("pyinkdisplay.pySugarAlarm._isSystemClockSynced", return_value=False),
+        patch("pyinkdisplay.pySugarAlarm.time.sleep", side_effect=fake_sleep),
+        patch(
+            "pyinkdisplay.pySugarAlarm.time.monotonic", side_effect=lambda: clock["t"]
+        ),
+    ):
+        assert waitForClockSync(timeout=10, poll=2) is False
+    assert clock["t"] <= 10
+
+
+@patch("pyinkdisplay.pySugarAlarm.connect_tcp")
+@patch("pyinkdisplay.pySugarAlarm.PiSugarServer")
+def test_getRtcNow_returns_naive_local_time_for_aware_rtc(
+    mock_pisugar_server, mock_connect_tcp
+):
+    """The RTC keeps real time across shutdown, so it can stand in for a stale clock."""
+    from datetime import datetime, timedelta, timezone
+
+    mock_connect_tcp.return_value = (MagicMock(), MagicMock())
+    inst = MagicMock()
+    mock_pisugar_server.return_value = inst
+    inst.get_rtc_time.return_value = datetime(
+        2026, 12, 9, 5, 0, 0, tzinfo=timezone(timedelta(hours=2))
+    )
+
+    alarm = PiSugarAlarm()
+    result = alarm.getRtcNow()
+
+    assert result.tzinfo is None
+    # Same instant as the RTC reported, expressed in local wall-clock time.
+    expected = datetime(
+        2026, 12, 9, 5, 0, 0, tzinfo=timezone(timedelta(hours=2))
+    ).astimezone()
+    assert result == expected.replace(tzinfo=None)

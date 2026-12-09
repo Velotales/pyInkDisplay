@@ -66,6 +66,26 @@ def _isSystemClockSynced() -> bool:
     return result.stdout.strip() == "yes"
 
 
+def waitForClockSync(timeout: float = 60.0, poll: float = 2.0) -> bool:
+    """Block until the system clock is NTP-synchronised, or until timeout.
+
+    A freshly booted Pi has no battery-backed clock of its own: fake-hwclock
+    restores the time of the previous shutdown, so the clock reads a few seconds
+    after it last ran and only steps to the real time once NTP answers. Any
+    decision made from datetime.now() before then (quiet hours, the wake alarm)
+    is made from the wrong time.
+
+    Returns True if the clock is synchronised, False if the timeout expired.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        if _isSystemClockSynced():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(poll)
+
+
 # Import the PiSugar module
 try:
     from pisugar import PiSugarServer, connect_tcp
@@ -400,6 +420,20 @@ class PiSugarAlarm:
         logger.error("isSugarPowered failed after %s attempts.", retries)
         assert lastException is not None
         raise lastException
+
+    def getRtcNow(self) -> datetime:
+        """Return the PiSugar RTC time as a naive local datetime.
+
+        The RTC keeps real time while the Pi is off, so it is the trustworthy
+        clock at boot before NTP has stepped the system clock.
+        """
+        self._resetConnection()
+        self._ensurePiSugarConnection()
+        assert self.pisugar is not None
+        rtcTime = self.pisugar.get_rtc_time()
+        if rtcTime.tzinfo is not None:
+            rtcTime = rtcTime.astimezone().replace(tzinfo=None)
+        return rtcTime
 
     def setAlarm(self, secondsInFuture: int):
         """

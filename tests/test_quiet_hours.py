@@ -13,6 +13,7 @@ from pyinkdisplay.pyInkPictureFrame import (
     continuousEpdUpdateLoop,
     isInQuietHours,
     pyInkPictureFrame,
+    resolveNow,
     secondsUntilQuietEnd,
 )
 
@@ -205,3 +206,73 @@ def test_pyInkPictureFrame_quiet_hours_battery_shuts_down():
     mock_alarm.setAlarm.assert_called_once_with(secondsInFuture=28800)
     mock_run.assert_called_once_with(["sudo", "shutdown", "now"], check=True)
     mock_sleep.assert_not_called()
+
+
+# --- resolveNow: quiet hours must not be decided from a stale boot clock ---
+
+
+def test_resolveNow_uses_system_clock_once_synced():
+    alarm = MagicMock()
+    with patch("pyinkdisplay.pyInkPictureFrame.waitForClockSync", return_value=True):
+        result = resolveNow(alarm)
+    assert abs((datetime.now() - result).total_seconds()) < 5
+    alarm.getRtcNow.assert_not_called()
+
+
+def test_resolveNow_falls_back_to_rtc_when_clock_never_syncs():
+    alarm = MagicMock()
+    alarm.getRtcNow.return_value = datetime(2026, 12, 9, 7, 0, 5)
+    with patch("pyinkdisplay.pyInkPictureFrame.waitForClockSync", return_value=False):
+        assert resolveNow(alarm) == datetime(2026, 12, 9, 7, 0, 5)
+
+
+def test_resolveNow_uses_system_clock_when_rtc_also_unavailable():
+    alarm = MagicMock()
+    alarm.getRtcNow.side_effect = RuntimeError("pisugar down")
+    with patch("pyinkdisplay.pyInkPictureFrame.waitForClockSync", return_value=False):
+        result = resolveNow(alarm)
+    assert abs((datetime.now() - result).total_seconds()) < 5
+
+
+def test_battery_quiet_check_uses_resolved_time_not_stale_clock():
+    """A real 07:00 wake whose system clock still says 01:00 must not stay quiet."""
+    realNow = datetime(2026, 12, 9, 7, 0, 30)
+    seen = []
+
+    def fakeIsInQuietHours(now, cfg):
+        seen.append(now)
+        return False
+
+    with (
+        patch("pyinkdisplay.pyInkPictureFrame.parseArguments") as mock_args,
+        patch(
+            "pyinkdisplay.pyInkPictureFrame.loadConfig",
+            return_value={"quiet_hours": {"start": "22:00", "end": "07:00"}},
+        ),
+        patch(
+            "pyinkdisplay.pyInkPictureFrame.mergeArgsAndConfig",
+            return_value={
+                "epd": "e",
+                "url": "http://x",
+                "alarmMinutes": 120,
+                "noShutdown": True,
+                "logging": None,
+            },
+        ),
+        patch("pyinkdisplay.pyInkPictureFrame.setupLogging"),
+        patch("pyinkdisplay.pyInkPictureFrame.recordBootAttempt"),
+        patch("pyinkdisplay.pyInkPictureFrame.resetBootCounter"),
+        patch("pyinkdisplay.pyInkPictureFrame.PyInkDisplay"),
+        patch("pyinkdisplay.pyInkPictureFrame.fetchImageFromUrl"),
+        patch("pyinkdisplay.pyInkPictureFrame.runBatteryMode"),
+        patch("pyinkdisplay.pyInkPictureFrame.resolveNow", return_value=realNow),
+        patch("pyinkdisplay.pyInkPictureFrame.PiSugarAlarm") as mock_alarm_cls,
+        patch("pyinkdisplay.pyInkPictureFrame.isInQuietHours", fakeIsInQuietHours),
+    ):
+        mock_args.return_value.config = "x"
+        alarm = MagicMock()
+        alarm.isSugarPowered.return_value = False
+        mock_alarm_cls.return_value = alarm
+        pyInkPictureFrame()
+
+    assert seen and all(t == realNow for t in seen)
