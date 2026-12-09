@@ -114,6 +114,21 @@ def secondsUntilQuietEnd(now, quietConfig):
     return int((end_dt - now).total_seconds())
 
 
+def secondsUntilNextWake(now, alarmMinutes, quietConfig):
+    """Return how long the battery alarm should sleep for.
+
+    Normally alarmMinutes. If that wake would land inside the quiet window it
+    would only boot, find nothing to do and shut down again, so sleep straight
+    to the end of the window instead.
+    """
+    normalSeconds = alarmMinutes * 60
+    if quietConfig and isInQuietHours(
+        now + timedelta(seconds=normalSeconds), quietConfig
+    ):
+        return secondsUntilQuietEnd(now, quietConfig)
+    return normalSeconds
+
+
 def isLastUpdateBeforeQuietHours(now, alarmMinutes, quietConfig):
     """Return True if this is the final update before the quiet window opens.
 
@@ -298,7 +313,9 @@ def _emergencyBatteryShutdown(alarmManager, alarmMinutes):
         logging.error("Emergency: shutdown command failed: %s", e)
 
 
-def runBatteryMode(alarmManager, alarmMinutes, mqttConfig, noShutdown):
+def runBatteryMode(
+    alarmManager, alarmMinutes, mqttConfig, noShutdown, quietConfig=None
+):
     """
     One-shot battery cycle: set alarm, publish battery level, shut down immediately.
 
@@ -307,9 +324,14 @@ def runBatteryMode(alarmManager, alarmMinutes, mqttConfig, noShutdown):
         alarmMinutes (int): Minutes until next RTC wake alarm.
         mqttConfig (dict or None): MQTT configuration dict.
         noShutdown (bool): If True, skip the shutdown command (for testing).
+        quietConfig (dict or None): Quiet-hours window. A wake that would fall
+            inside it is replaced by one at the end of the window.
     """
-    secondsInFuture = alarmMinutes * 60
-    wake_at = datetime.now() + timedelta(seconds=secondsInFuture)
+    # timeout=0: the clock had a whole display refresh to sync by now, so only
+    # check once, and fall back to the RTC rather than wait again.
+    now = resolveNow(alarmManager, timeout=0)
+    secondsInFuture = secondsUntilNextWake(now, alarmMinutes, quietConfig)
+    wake_at = now + timedelta(seconds=secondsInFuture)
     alarm_ok = False
     try:
         alarmManager.setAlarm(secondsInFuture=secondsInFuture)
@@ -327,7 +349,7 @@ def runBatteryMode(alarmManager, alarmMinutes, mqttConfig, noShutdown):
             logging.info(
                 "Shutting down — next wake at %s (%d min).",
                 wake_at.strftime("%H:%M"),
-                alarmMinutes,
+                secondsInFuture // 60,
             )
         else:
             logging.info("Shutting down — no wake alarm set.")
@@ -591,6 +613,7 @@ def pyInkPictureFrame():
                     merged["alarmMinutes"],
                     mqttConfig,
                     merged["noShutdown"],
+                    quietConfig=quietConfig,
                 )
         else:
             # Battery mode: check quiet hours before displaying. The boot clock
@@ -708,6 +731,7 @@ def pyInkPictureFrame():
                     merged["alarmMinutes"],
                     mqttConfig,
                     merged["noShutdown"],
+                    quietConfig=quietConfig,
                 )
 
     except (EPDNotFoundError, RuntimeError) as e:

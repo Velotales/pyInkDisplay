@@ -14,6 +14,8 @@ from pyinkdisplay.pyInkPictureFrame import (
     isInQuietHours,
     pyInkPictureFrame,
     resolveNow,
+    runBatteryMode,
+    secondsUntilNextWake,
     secondsUntilQuietEnd,
 )
 
@@ -276,3 +278,56 @@ def test_battery_quiet_check_uses_resolved_time_not_stale_clock():
         pyInkPictureFrame()
 
     assert seen and all(t == realNow for t in seen)
+
+
+# --- secondsUntilNextWake: skip pointless wakes inside the quiet window ---
+
+QUIET = {"start": "22:00", "end": "07:00"}
+
+
+def test_secondsUntilNextWake_normal_interval_when_next_wake_is_outside_quiet():
+    assert secondsUntilNextWake(datetime(2026, 12, 9, 12, 0), 120, QUIET) == 7200
+
+
+def test_secondsUntilNextWake_goes_straight_to_quiet_end_when_next_wake_is_quiet():
+    # 23:37 + 120 min = 01:37, inside quiet hours: sleep until 07:00 instead.
+    now = datetime(2026, 12, 8, 23, 37)
+    assert secondsUntilNextWake(now, 120, QUIET) == 7 * 3600 + 23 * 60
+
+
+def test_secondsUntilNextWake_before_window_start_targets_next_morning():
+    # 21:55 + 120 min = 23:55, inside quiet hours: wake at 07:00 tomorrow.
+    now = datetime(2026, 12, 8, 21, 55)
+    assert secondsUntilNextWake(now, 120, QUIET) == 9 * 3600 + 5 * 60
+
+
+def test_secondsUntilNextWake_without_quiet_config_uses_interval():
+    assert secondsUntilNextWake(datetime(2026, 12, 8, 23, 37), 120, None) == 7200
+
+
+def test_runBatteryMode_sets_alarm_to_quiet_end_when_next_wake_is_quiet():
+    alarm = MagicMock()
+    with (
+        patch(
+            "pyinkdisplay.pyInkPictureFrame.resolveNow",
+            return_value=datetime(2026, 12, 8, 23, 37),
+        ),
+        patch("pyinkdisplay.pyInkPictureFrame.subprocess.run"),
+        patch("pyinkdisplay.pyInkPictureFrame.publishBatteryLevel"),
+    ):
+        runBatteryMode(alarm, 120, None, False, quietConfig=QUIET)
+    alarm.setAlarm.assert_called_once_with(secondsInFuture=7 * 3600 + 23 * 60)
+
+
+def test_runBatteryMode_keeps_interval_when_next_wake_is_outside_quiet():
+    alarm = MagicMock()
+    with (
+        patch(
+            "pyinkdisplay.pyInkPictureFrame.resolveNow",
+            return_value=datetime(2026, 12, 9, 12, 0),
+        ),
+        patch("pyinkdisplay.pyInkPictureFrame.subprocess.run"),
+        patch("pyinkdisplay.pyInkPictureFrame.publishBatteryLevel"),
+    ):
+        runBatteryMode(alarm, 120, None, False, quietConfig=QUIET)
+    alarm.setAlarm.assert_called_once_with(secondsInFuture=7200)

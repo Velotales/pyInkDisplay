@@ -169,7 +169,7 @@ def test_pyInkPictureFrame_calls_runBatteryMode_when_not_powered():
 
         pyInkPictureFrame()
 
-    mock_battery.assert_called_once_with(mock_alarm, 20, None, True)
+    mock_battery.assert_called_once_with(mock_alarm, 20, None, True, quietConfig=None)
     mock_usb.assert_not_called()
 
 
