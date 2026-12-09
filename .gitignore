@@ -74,3 +74,6 @@ Thumbs.db
 requirements.txt
 requirements-dev.txt
 config/config_local.yaml
+
+# Project memory lives in the private claude-dotfiles repo (tier 3). This repo is public.
+.claude/memory/
