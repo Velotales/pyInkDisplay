@@ -6,12 +6,13 @@ Pulls wake-cycle events from Seq, groups them into continuous battery sessions,
 and prints drain per cycle plus an estimated total runtime projection.
 
 Usage:
-    python scripts/battery_report.py
-    python scripts/battery_report.py --days 14
+    SEQ_API_KEY=... python scripts/battery_report.py
+    SEQ_API_KEY=... python scripts/battery_report.py --days 14
 """
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -19,7 +20,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 SEQ_HOST = "192.168.1.50"
-SEQ_API_KEY = "REDACTED_SEQ_API_KEY"
+# Read the key from the environment so it never lands in this public repo.
+SEQ_API_KEY = os.environ.get("SEQ_API_KEY", "")
 SAST_OFFSET = timedelta(hours=2)
 
 # How many events to fetch (each wake cycle = ~4 events; 500 covers ~3 months)
@@ -36,6 +38,9 @@ class WakeCycle:
 
 
 def _fetch_events() -> list[dict]:
+    if not SEQ_API_KEY:
+        print("Set the SEQ_API_KEY environment variable first.", file=sys.stderr)
+        sys.exit(1)
     cmd = (
         f"SEQ_IP=$(docker inspect seq --format "
         f"'{{{{range .NetworkSettings.Networks}}}}{{{{.IPAddress}}}}{{{{end}}}}') && "
