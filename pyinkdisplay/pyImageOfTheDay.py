@@ -45,6 +45,12 @@ _INATURALIST_API = (
     "&per_page=1&page={page}"
 )
 _NASA_APOD_API = "https://api.nasa.gov/planetary/apod?api_key={key}"
+# What api.nasa.gov forwards to since 2026. Needs no key, and has stayed up when
+# the gateway in front of it has not.
+_NASA_APOD_BACKEND = "https://science.nasa.gov/wp-json/wp/v2/apod-basic?per_page=1"
+# Originals run to many megabytes; the image service can resize them.
+_NASA_ORIGINALS = "https://assets.science.nasa.gov/content/dam/"
+_NASA_RESIZER = "https://assets.science.nasa.gov/dynamicimage/assets/"
 
 
 def fetchImageOfTheDay(config: Optional[dict]) -> Optional[Image.Image]:
@@ -93,28 +99,42 @@ def _fetchInaturalistImage() -> Optional[Image.Image]:
         return None
 
 
+def _fetchApodEntry(api_key: str) -> Optional[dict]:
+    """Return today's APOD metadata from the first endpoint that answers."""
+    for url in (_NASA_APOD_API.format(key=api_key), _NASA_APOD_BACKEND):
+        try:
+            response = requests.get(url, timeout=10)
+            response.raise_for_status()
+            data = response.json()
+            return data[0] if isinstance(data, list) else data
+        except Exception as e:
+            # requests puts the URL, and so the key, in its error messages.
+            logger.error("NASA APOD fetch failed: %s", str(e).replace(api_key, "***"))
+    return None
+
+
 def _fetchNasaApodImage(api_key: str) -> Optional[Image.Image]:
     """
     Fetch today's NASA Astronomy Picture of the Day.
     Returns None if today's APOD is a video rather than an image.
     """
-    url = _NASA_APOD_API.format(key=api_key)
-    try:
-        response = requests.get(url, timeout=10)
-        response.raise_for_status()
-        data = response.json()
-        if data.get("media_type") != "image":
-            logger.warning(
-                "NASA APOD today is not an image (media_type=%s).",
-                data.get("media_type"),
-            )
-            return None
-        image_url = data.get("url")
-        if not image_url:
-            logger.warning("NASA APOD response missing 'url' field.")
-            return None
-        logger.info("Fetching NASA APOD image from %s", image_url)
-        return fetchImageFromUrl(image_url)
-    except Exception as e:
-        logger.error("NASA APOD fetch failed: %s", e)
+    data = _fetchApodEntry(api_key)
+    if data is None:
         return None
+    if data.get("media_type") != "image":
+        logger.warning(
+            "NASA APOD today is not an image (media_type=%s).",
+            data.get("media_type"),
+        )
+        return None
+    # "url" is now the web page about the picture; "hdurl" is the picture.
+    image_url = data.get("hdurl") or data.get("url")
+    if not image_url:
+        logger.warning("NASA APOD response has no image URL.")
+        return None
+    if image_url.startswith((_NASA_ORIGINALS, _NASA_RESIZER)):
+        # Drop any size already asked for and ask for one that suits the panel.
+        path = image_url.split("?")[0].replace(_NASA_ORIGINALS, _NASA_RESIZER)
+        image_url = path + "?w=1600&h=960&fit=clip"
+    logger.info("Fetching NASA APOD image from %s", image_url)
+    return fetchImageFromUrl(image_url)

@@ -189,3 +189,71 @@ def test_nasa_apod_falls_back_to_inaturalist_only_when_it_fails(nasaResult, expe
         ),
     ):
         assert iotd.fetchImageOfTheDay({"provider": "nasa_apod"}) == expected
+
+
+_APOD_ENTRY = {
+    "media_type": "image",
+    "url": "https://science.nasa.gov/image-article/apod-a-page/",
+    "hdurl": "https://assets.science.nasa.gov/content/dam/science/apod/tree.jpg",
+}
+
+
+def _apodResponses(*outcomes):
+    """requests.get side effect: each outcome is an exception or a JSON body."""
+    return [
+        o if isinstance(o, Exception) else MagicMock(json=MagicMock(return_value=o))
+        for o in outcomes
+    ]
+
+
+@pytest.mark.parametrize(
+    "outcomes",
+    [
+        # api.nasa.gov answers
+        [_APOD_ENTRY],
+        # api.nasa.gov is down, so ask the backend it forwards to, which
+        # answers with a list
+        [req.exceptions.ReadTimeout(), [_APOD_ENTRY]],
+    ],
+)
+def test_nasa_apod_downloads_a_resized_image_not_the_web_page(outcomes):
+    with (
+        patch(
+            "pyinkdisplay.pyImageOfTheDay.requests.get",
+            side_effect=_apodResponses(*outcomes),
+        ) as mockGet,
+        patch(
+            "pyinkdisplay.pyImageOfTheDay.fetchImageFromUrl", return_value="img"
+        ) as mockFetch,
+    ):
+        assert iotd._fetchNasaApodImage("key") == "img"
+
+    assert mockGet.call_count == len(outcomes)
+    mockFetch.assert_called_once_with(
+        "https://assets.science.nasa.gov/dynamicimage/assets/"
+        "science/apod/tree.jpg?w=1600&h=960&fit=clip"
+    )
+
+
+def test_nasa_apod_replaces_the_size_on_an_existing_resizer_link():
+    """The backend can hand out resizer links asking for near full size."""
+    entry = dict(
+        _APOD_ENTRY,
+        hdurl="https://assets.science.nasa.gov/dynamicimage/assets/science/m83.jpg"
+        "?w=3828&h=3798&fit=clip&crop=faces%2Cfocalpoint",
+    )
+    with (
+        patch(
+            "pyinkdisplay.pyImageOfTheDay.requests.get",
+            side_effect=_apodResponses(entry),
+        ),
+        patch(
+            "pyinkdisplay.pyImageOfTheDay.fetchImageFromUrl", return_value="img"
+        ) as mockFetch,
+    ):
+        iotd._fetchNasaApodImage("key")
+
+    mockFetch.assert_called_once_with(
+        "https://assets.science.nasa.gov/dynamicimage/assets/science/m83.jpg"
+        "?w=1600&h=960&fit=clip"
+    )
