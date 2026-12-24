@@ -1,7 +1,11 @@
 import logging
+import subprocess
+import sys
 import threading
 import time
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from pyinkdisplay.pyLoggingConfig import flushLogs, setupLogging
 
@@ -74,7 +78,8 @@ def test_setup_logging_seq_calls_seqlog(monkeypatch):
     mock_seqlog.log_to_seq.assert_called_once_with(
         server_url="http://seq.local:5341",
         level=logging.DEBUG,
-        override_root_logger=True,
+        override_root_logger=False,
+        force=True,
     )
 
 
@@ -123,3 +128,43 @@ def test_flush_logs_gives_up_when_the_log_server_hangs():
     release.set()
 
     assert elapsed < 2
+
+
+_SEQ_DELIVERY_SCRIPT = """
+import logging
+import seqlog.structured_logging as sl
+
+sent = []
+sl.SeqLogHandler.publish_log_batch = lambda self, batch: sent.extend(
+    r.getMessage() for r in batch
+)
+
+# Like the real modules, get a logger at import time, before logging is set up.
+moduleLogger = logging.getLogger("pyinkdisplay.pyInkDisplay")
+# A stray early message must not stop Seq being attached.
+logging.warning("before setup")
+
+from pyinkdisplay.pyLoggingConfig import flushLogs, setupLogging
+
+setupLogging({"backend": "seq", "seq": {"url": "http://seq.invalid"}})
+moduleLogger.info("from a module logger %d", 1)
+logging.info("from the root logger %d", 2)
+flushLogs()
+print("|".join(sent))
+"""
+
+
+def test_seq_receives_messages_from_module_loggers():
+    """Run in a subprocess because seqlog rewires logging globally."""
+    pytest.importorskip("seqlog")
+
+    result = subprocess.run(
+        [sys.executable, "-c", _SEQ_DELIVERY_SCRIPT],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+
+    assert "from a module logger 1" in result.stdout
+    assert "from the root logger 2" in result.stdout

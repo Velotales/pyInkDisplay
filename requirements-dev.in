@@ -22,3 +22,5 @@ paho-mqtt==2.1.0
 pytz==2023.3
 secretstorage==3.3.3
 stevedore==5.5.0
+# So CI can test that log records really reach the Seq handler
+seqlog

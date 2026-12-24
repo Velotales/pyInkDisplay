@@ -90,10 +90,14 @@ def _setupSeq(seq_config: dict, level: int) -> None:
     try:
         import seqlog  # type: ignore[import-untyped]
 
+        # Do not override the root logger: seqlog would also replace the logger
+        # registry, cutting off every module logger created at import. "force"
+        # attaches Seq even if something has already logged to the root.
         seqlog.log_to_seq(
             server_url=seq_config.get("url", "http://localhost:5341"),
             level=level,
-            override_root_logger=True,
+            override_root_logger=False,
+            force=True,
         )
         logging.info("Seq logging enabled.")
     except ImportError:
