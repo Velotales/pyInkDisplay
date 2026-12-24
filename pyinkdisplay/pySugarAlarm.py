@@ -240,7 +240,7 @@ class PiSugarAlarm:
         Raises:
             PiSugarConnectionError: If connection fails.
         """
-        logger.info("Attempting to connect to PiSugar server...")
+        logger.debug("Attempting to connect to PiSugar server...")
         try:
             self.connection, event_sock = connect_tcp()
             # Close the event socket immediately — we never register tap handlers,
@@ -265,7 +265,7 @@ class PiSugarAlarm:
             except Exception:
                 pass
             self.pisugar = PiSugarServer(self.connection, None)
-            logger.info("Successfully connected to PiSugar server.")
+            logger.debug("Successfully connected to PiSugar server.")
         except Exception as e:
             raise PiSugarConnectionError(
                 (
@@ -358,7 +358,7 @@ class PiSugarAlarm:
         Raises PiSugarConnectionError if connection fails.
         """
         if self.pisugar is None:
-            logger.info(
+            logger.debug(
                 "PiSugar connection not established. Attempting to connect now."
             )
             try:

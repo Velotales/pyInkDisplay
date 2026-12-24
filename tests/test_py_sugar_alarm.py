@@ -25,6 +25,7 @@ SOFTWARE.
 Unit tests for pySugarAlarm.py
 """
 
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -323,3 +324,20 @@ def test_getRtcNow_returns_naive_local_time_for_aware_rtc(
         2026, 12, 9, 5, 0, 0, tzinfo=timezone(timedelta(hours=2))
     ).astimezone()
     assert result == expected.replace(tzinfo=None)
+
+
+@patch("pyinkdisplay.pySugarAlarm.connect_tcp")
+@patch("pyinkdisplay.pySugarAlarm.PiSugarServer")
+def test_routine_power_checks_log_nothing_at_info(
+    mock_pisugar_server, mock_connect_tcp, caplog
+):
+    """The USB loop checks power every 5s, reconnecting each time."""
+    mock_connect_tcp.return_value = (MagicMock(), MagicMock())
+    mock_pisugar_server.return_value.get_battery_power_plugged.return_value = True
+    alarm = PiSugarAlarm()
+
+    with caplog.at_level(logging.INFO, logger="pyinkdisplay.pySugarAlarm"):
+        for _ in range(3):
+            assert alarm.isSugarPowered() is True
+
+    assert [r.getMessage() for r in caplog.records] == []
