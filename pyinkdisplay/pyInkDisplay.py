@@ -25,6 +25,7 @@ SOFTWARE.
 """
 
 import logging
+import time
 from typing import Any, Optional
 
 from omni_epd import EPDNotFoundError, displayfactory
@@ -35,6 +36,13 @@ logger = logging.getLogger(__name__)
 # Above this relative difference in aspect ratio, cropping would cut into the
 # subject (a 3:4 portrait keeps only its middle 45%), so letterbox instead.
 _MAX_CROP_MISMATCH = 0.25
+
+# The shortest believable time for one pass (clear or draw) of a panel, in
+# seconds. A faster pass means the panel did not refresh, although the driver
+# reports success. The 7in3f takes about 31 s per pass, and about 4 s when it
+# ignores the command. Panels not listed here are not checked.
+_MIN_PASS_SECONDS = {"waveshare_epd.epd7in3f": 25}
+_MAX_REFRESH_ATTEMPTS = 3
 
 
 def fitImageToPanel(image, width, height, mismatchLimit=_MAX_CROP_MISMATCH):
@@ -91,6 +99,7 @@ class PyInkDisplay:
                 separately using loadDisplayDriver.
         """
         self.epd: Optional[Any] = None
+        self.epdType: Optional[str] = None
         logger.info("Initializing PyInkDisplay.")
 
         if epd_type:
@@ -115,6 +124,7 @@ class PyInkDisplay:
         """
         try:
             self.epd = displayfactory.load_display_driver(epd_type)
+            self.epdType = epd_type
             logger.info("EPD driver '%s' loaded successfully.", epd_type)
             epd = self.epd
             assert epd is not None
@@ -128,12 +138,15 @@ class PyInkDisplay:
             logger.error("Error loading EPD driver: %s", e)
             raise
 
-    def displayImage(self, image: Image.Image):
+    def displayImage(self, image: Image.Image) -> bool:
         """
         Displays the given PIL Image object on the EPD.
 
         Args:
             image (PIL.Image.Image): The image to display.
+
+        Returns:
+            bool: False if every attempt was too short to have refreshed the panel.
 
         Raises:
             RuntimeError: If the EPD driver has not been loaded.
@@ -147,14 +160,42 @@ class PyInkDisplay:
         assert epd is not None
         image = fitImageToPanel(image, epd.width, epd.height)
 
+        minPass = _MIN_PASS_SECONDS.get(self.epdType or "")
+        for attempt in range(1, _MAX_REFRESH_ATTEMPTS + 1):
+            clearSeconds, drawSeconds = self._refresh(image)
+            logger.info(
+                "Refresh attempt %d: clear %.0fs, display %.0fs",
+                attempt,
+                clearSeconds,
+                drawSeconds,
+            )
+            if minPass is None or min(clearSeconds, drawSeconds) >= minPass:
+                return True
+            logger.warning(
+                "Refresh too short to be real (a pass takes at least %ds).", minPass
+            )
+
+        logger.error(
+            "Display did not refresh after %d attempts.", _MAX_REFRESH_ATTEMPTS
+        )
+        return False
+
+    def _refresh(self, image):
+        """Run one clear and draw cycle, returning how long each pass took."""
+        epd = self.epd
+        assert epd is not None
         logger.info("Preparing display")
         epd.prepare()
 
+        started = time.monotonic()
         logger.info("Clearing display")
         epd.clear()
+        cleared = time.monotonic()
         logger.info("Writing to display")
         epd.display(image)
+        drawn = time.monotonic()
         epd.sleep()
+        return cleared - started, drawn - cleared
 
     def closeDisplay(self):
         """Closes the EPD display connection."""

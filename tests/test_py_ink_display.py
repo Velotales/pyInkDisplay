@@ -116,3 +116,60 @@ def test_display_image_resize_error_propagates():
     display.epd.prepare.assert_not_called()
     display.epd.clear.assert_not_called()
     display.epd.display.assert_not_called()
+
+
+def _panelWithPassTimes(seconds):
+    """A 7in3f display whose clear/display passes take the given fake seconds."""
+    clock = [0.0]
+    durations = iter(seconds)
+
+    def refreshPass(*args):
+        clock[0] += next(durations)
+
+    display = PyInkDisplay()
+    display.epdType = "waveshare_epd.epd7in3f"
+    display.epd = MagicMock(width=800, height=480)
+    display.epd.clear.side_effect = refreshPass
+    display.epd.display.side_effect = refreshPass
+    return display, patch("time.monotonic", lambda: clock[0])
+
+
+@pytest.mark.parametrize(
+    "passes, attempts, succeeded",
+    [
+        ([31, 32], 1, True),
+        # a no-op, then a good refresh
+        ([4, 4, 31, 32], 2, True),
+        # only one of the two passes ran
+        ([31, 12, 31, 32], 2, True),
+        ([4, 4, 4, 4, 4, 4], 3, False),
+    ],
+)
+def test_display_image_retries_short_refresh(passes, attempts, succeeded):
+    display, fakeClock = _panelWithPassTimes(passes)
+
+    with fakeClock:
+        result = display.displayImage(Image.new("RGB", (800, 480)))
+
+    assert result is succeeded
+    assert display.epd.prepare.call_count == attempts
+    assert display.epd.sleep.call_count == attempts
+
+
+def test_display_image_logs_each_refresh_duration(caplog):
+    display, fakeClock = _panelWithPassTimes([31, 32])
+
+    with fakeClock, caplog.at_level("INFO"):
+        display.displayImage(Image.new("RGB", (800, 480)))
+
+    assert "clear 31s, display 32s" in caplog.text
+
+
+def test_display_image_does_not_judge_unknown_panels():
+    display, fakeClock = _panelWithPassTimes([1, 1])
+    display.epdType = "waveshare_epd.epd2in13_V2"
+
+    with fakeClock:
+        assert display.displayImage(Image.new("RGB", (800, 480))) is True
+
+    assert display.epd.prepare.call_count == 1

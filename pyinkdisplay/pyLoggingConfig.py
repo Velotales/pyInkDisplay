@@ -29,6 +29,7 @@ loki is reserved for future implementation.
 
 import logging
 import logging.handlers
+import threading
 
 _FMT = "%(asctime)s - %(levelname)s - %(module)s:%(funcName)s - %(message)s"
 
@@ -61,6 +62,27 @@ def setupLogging(config: dict) -> None:
     else:
         logging.basicConfig(level=level, format=_FMT)
         logging.info("Console logging enabled.")
+
+
+def flushLogs(timeoutSeconds: float = 10) -> None:
+    """
+    Send any buffered log records, giving up after timeoutSeconds.
+
+    Call before powering off. The Seq handler only sends once a batch is full,
+    and its flush() skips records still in its queue, so drain that first. Its
+    HTTP request has no timeout, so the work runs in a thread we can abandon.
+    """
+
+    def _flush():
+        for handler in logging.getLogger().handlers:
+            queue = getattr(handler, "log_queue", None)
+            if queue is not None:
+                queue.join()
+            handler.flush()
+
+    worker = threading.Thread(target=_flush, daemon=True)
+    worker.start()
+    worker.join(timeoutSeconds)
 
 
 def _setupSeq(seq_config: dict, level: int) -> None:

@@ -1,7 +1,9 @@
 import logging
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
-from pyinkdisplay.pyLoggingConfig import setupLogging
+from pyinkdisplay.pyLoggingConfig import flushLogs, setupLogging
 
 
 def test_setup_logging_console_calls_basicConfig():
@@ -91,3 +93,33 @@ def test_setup_logging_seq_falls_back_when_seqlog_missing():
     ):
         setupLogging({"backend": "seq", "seq": {"url": "http://seq.local:5341"}})
     mock_config.assert_called_once()
+
+
+def test_flush_logs_drains_queue_before_flushing():
+    """Records still queued must reach the batch before it is flushed."""
+    calls = []
+    handler = MagicMock()
+    handler.log_queue.join.side_effect = lambda: calls.append("join")
+    handler.flush.side_effect = lambda: calls.append("flush")
+
+    with patch("pyinkdisplay.pyLoggingConfig.logging.getLogger") as mockGetLogger:
+        mockGetLogger.return_value.handlers = [handler]
+        flushLogs()
+
+    assert calls == ["join", "flush"]
+
+
+def test_flush_logs_gives_up_when_the_log_server_hangs():
+    """An unreachable log server must not keep a battery device awake."""
+    release = threading.Event()
+    handler = MagicMock()
+    handler.flush.side_effect = lambda: release.wait(5)
+
+    with patch("pyinkdisplay.pyLoggingConfig.logging.getLogger") as mockGetLogger:
+        mockGetLogger.return_value.handlers = [handler]
+        started = time.monotonic()
+        flushLogs(timeoutSeconds=0.1)
+        elapsed = time.monotonic() - started
+    release.set()
+
+    assert elapsed < 2

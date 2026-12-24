@@ -31,6 +31,7 @@ import pytest
 
 from pyinkdisplay.pyInkDisplay import EPDNotFoundError
 from pyinkdisplay.pyInkPictureFrame import (
+    _emergencyBatteryShutdown,
     continuousEpdUpdateLoop,
     loadConfig,
     mergeArgsAndConfig,
@@ -864,3 +865,27 @@ def test_pyInkPictureFrame_resets_boot_counter_after_successful_battery_display(
 
     mock_display.displayImage.assert_called_once()
     mock_reset.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "shutDown",
+    [
+        lambda alarm: runBatteryMode(alarm, 20, None, False),
+        lambda alarm: _emergencyBatteryShutdown(alarm, 20),
+    ],
+)
+def test_logs_are_flushed_before_shutdown(shutDown):
+    calls = []
+    with (
+        patch(
+            "pyinkdisplay.pyInkPictureFrame.flushLogs",
+            side_effect=lambda: calls.append("flush"),
+        ),
+        patch(
+            "pyinkdisplay.pyInkPictureFrame.subprocess.run",
+            side_effect=lambda *a, **k: calls.append("shutdown"),
+        ),
+    ):
+        shutDown(MagicMock())
+
+    assert calls == ["flush", "shutdown"]

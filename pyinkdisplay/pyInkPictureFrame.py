@@ -37,7 +37,7 @@ import yaml  # type: ignore[import-untyped]
 
 from .pyImageOfTheDay import fetchImageOfTheDay
 from .pyInkDisplay import EPDNotFoundError, PyInkDisplay
-from .pyLoggingConfig import setupLogging
+from .pyLoggingConfig import flushLogs, setupLogging
 from .pyMqttDiscovery import (
     publishHaBatteryDiscovery,
     publishHaTelemetry,
@@ -307,6 +307,7 @@ def _emergencyBatteryShutdown(alarmManager, alarmMinutes):
         alarmManager.setAlarm(secondsInFuture=alarmMinutes * 60)
     except Exception as e:
         logging.error("Emergency: failed to set RTC alarm before shutdown: %s", e)
+    flushLogs()
     try:
         subprocess.run(["sudo", "shutdown", "now"], check=True)
     except Exception as e:
@@ -353,6 +354,7 @@ def runBatteryMode(
             )
         else:
             logging.info("Shutting down — no wake alarm set.")
+        flushLogs()
         try:
             subprocess.run(["sudo", "shutdown", "now"], check=True)
         except Exception as e:
@@ -410,8 +412,8 @@ def continuousEpdUpdateLoop(
                 updatedImage = fetchImageFromUrl(imageUrl)
             if updatedImage:
                 logging.info("Displaying on EPD...")
-                displayManager.displayImage(updatedImage)
-                logging.info("EPD updated.")
+                if displayManager.displayImage(updatedImage):
+                    logging.info("EPD updated.")
                 imageFetchStatus = "success"
                 # Successful display: mark this tag as the rollback target.
                 try:
@@ -650,6 +652,7 @@ def pyInkPictureFrame():
                 # Shut down regardless of alarm success — staying awake on
                 # battery drains to zero.
                 if not merged.get("noShutdown"):
+                    flushLogs()
                     try:
                         subprocess.run(["sudo", "shutdown", "now"], check=True)
                     except Exception as e:
@@ -684,8 +687,8 @@ def pyInkPictureFrame():
                         fallback_file=fallbackFile, iotd_config=iotdConfig
                     )
                 logging.info("Displaying on EPD...")
-                displayManager.displayImage(image)
-                logging.info("EPD updated.")
+                if displayManager.displayImage(image):
+                    logging.info("EPD updated.")
                 # Successful display: mark this tag as the rollback target.
                 try:
                     resetBootCounter()
