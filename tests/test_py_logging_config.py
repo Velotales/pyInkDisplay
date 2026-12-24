@@ -1,4 +1,5 @@
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -164,6 +165,8 @@ def test_seq_receives_messages_from_module_loggers():
         text=True,
         timeout=60,
         check=True,
+        # pytest's import paths, which include the omni_epd stub CI relies on
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
     )
 
     assert "from a module logger 1" in result.stdout
