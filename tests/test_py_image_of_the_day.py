@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
 import requests as req
 
 import pyinkdisplay.pyImageOfTheDay as iotd
@@ -172,3 +173,19 @@ def test_fetchNasaApodImage_returns_none_on_api_error():
         result = iotd._fetchNasaApodImage("DEMO_KEY")
 
     assert result is None
+
+
+@pytest.mark.parametrize("nasaResult, expected", [(None, "bird"), ("apod", "apod")])
+def test_nasa_apod_falls_back_to_inaturalist_only_when_it_fails(nasaResult, expected):
+    """A dead NASA API must not leave old solar data on the panel overnight."""
+    with (
+        patch(
+            "pyinkdisplay.pyImageOfTheDay._fetchNasaApodImage",
+            return_value=nasaResult,
+        ),
+        patch(
+            "pyinkdisplay.pyImageOfTheDay._fetchInaturalistImage",
+            return_value="bird",
+        ),
+    ):
+        assert iotd.fetchImageOfTheDay({"provider": "nasa_apod"}) == expected

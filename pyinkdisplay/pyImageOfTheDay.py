@@ -60,7 +60,12 @@ def fetchImageOfTheDay(config: Optional[dict]) -> Optional[Image.Image]:
     if provider == "inaturalist":
         return _fetchInaturalistImage()
     if provider == "nasa_apod":
-        return _fetchNasaApodImage(config.get("nasa_apod_key", "DEMO_KEY"))
+        image = _fetchNasaApodImage(config.get("nasa_apod_key", "DEMO_KEY"))
+        if image is None:
+            # The APOD API has outages, and some days it is a video.
+            logger.warning("Falling back to iNaturalist.")
+            image = _fetchInaturalistImage()
+        return image
     logger.warning("Unknown image_of_the_day provider: %s", provider)
     return None
 
